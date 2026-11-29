@@ -1,0 +1,87 @@
+# CD: after CI passes on modification, deploy that exact commit to the Google Cloud VM.
+# It does what the manual deploy did: pull, rebuild api + batch with Docker Compose, then check the live API.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   DEPLOY_HOST         server IP or host name
+#   DEPLOY_USER         Linux user that owns the app folder and can run docker
+#   DEPLOY_SSH_KEY      private key of a deploy-only key pair (public half in that user's ~/.ssh/authorized_keys)
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -t ed25519 <host>`, so the runner trusts only this server
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [modification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# never run two deploys at once; a newer one waits instead of killing a half-finished build
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    # only a successful CI run from a push (not from a pull request) deploys
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://chaindepo.app
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      APP_DIR: app/chaindepo
+      HEALTH_URL: https://api.chaindepo.app/graphql
+    steps:
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Pull and rebuild on the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes "$DEPLOY_USER@$HOST" \
+            "bash -s -- '$DEPLOY_SHA' '$APP_DIR'" <<'REMOTE'
+          set -euo pipefail
+          sha="$1"; dir="$2"
+          cd "$HOME/$dir"
+          git fetch --quiet origin modification
+          # deploy exactly the commit CI tested; fails instead of merging if the server has diverged
+          git merge --ff-only "$sha"
+          echo "Deploying $(git log -1 --format='%h %s')"
+          # never `down -v`: the uploads volume holds user files
+          docker compose up -d --build api batch
+          docker image prune -f
+          docker compose ps
+          REMOTE
+
+      - name: Check the live API
+        run: |
+          for i in $(seq 1 12); do
+            body=$(curl -s --max-time 10 -H 'content-type: application/json' \
+              -d '{"query":"{__typename}"}' "$HEALTH_URL" || true)
+            if echo "$body" | grep -q '"__typename":"Query"'; then
+              echo "API is up: $body"; exit 0
+            fi
+            echo "Attempt $i: not ready yet"; sleep 10
+          done
+          echo "API did not answer after deploy"; exit 1
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

@@ -1,0 +1,60 @@
+# CI: every pull request and every push to modification is type-checked, tested and built.
+# Lint is skipped on purpose: the eslint setup is known to be broken (see AGENTS.md).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [modification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # same as the Dockerfiles
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck api
+        run: npx tsc --noEmit -p apps/chaindepo-api/tsconfig.app.json
+
+      - name: Typecheck batch
+        run: npx tsc --noEmit -p apps/chaindepo-batch/tsconfig.app.json
+
+      - name: Unit tests
+        run: npx jest --ci
+
+      - name: Build api
+        run: npx nest build chaindepo-api
+
+      - name: Build batch
+        run: npx nest build chaindepo-batch
+
+  docker:
+    name: Docker image (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        app: [chaindepo-api, chaindepo-batch]
+    steps:
+      - uses: actions/checkout@v4
+
+      # builds the same image the server builds, so a broken Dockerfile fails here, not in production
+      - name: Build production image
+        run: docker build -f apps/${{ matrix.app }}/Dockerfile -t ${{ matrix.app }}:ci .
