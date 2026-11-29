@@ -69,7 +69,7 @@ Changing any stored event changes its hash, which breaks the link to the next ev
 | Blockchain | ethers.js, Ethereum Sepolia |
 | AI | Google Gemini API (via `@nestjs/axios`) |
 | Auth | JWT, bcryptjs, class-validator |
-| DevOps | Docker, Docker Compose, Nginx (HTTPS, Let's Encrypt), Google Cloud VM |
+| DevOps | Docker, Docker Compose, Nginx (HTTPS, Let's Encrypt), Google Cloud VM, GitHub Actions (CI/CD) |
 
 ## Structure
 ```
@@ -93,6 +93,11 @@ npm run start:dev:batch      # batch app (if needed)
 
 ## Deployment
 Production runs on a Google Cloud VM with Docker Compose: `api`, `batch`, the Next.js frontend and `nginx` with Let's Encrypt certificates. Secrets live only in the server's `.env`. See the deployment guide in `docs/COMPLETED_TASKS.md`.
+
+**CI/CD (GitHub Actions):**
+- `ci.yml` runs on every pull request and every push to `modification`. It type-checks both apps, runs the Jest tests, builds both apps and builds both production Docker images.
+- `deploy.yml` starts when CI passes on a push to `modification`. It connects to the VM over SSH with a deploy-only key, fast-forwards the server to the exact commit CI tested and rebuilds `api` and `batch` with Docker Compose. Then it checks that the live GraphQL API answers.
+- A broken commit never reaches production, and two deploys never run at the same time.
 
 ## AI-assisted development
 This project was built with AI coding tools (Claude Code); the working rules and decisions are kept in `AGENTS.md`, `CLAUDE.md` and `docs/`.

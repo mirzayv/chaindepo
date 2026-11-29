@@ -565,3 +565,17 @@ After the function calling deploy, every question waited 13 s for `gemini-3.5-fl
 Live check of the function calling deploy (guest, before this fix): `find_carriers`, `get_shipment` (answered in Uzbek) and the guest refusal of `list_my_shipments` all worked. The fallback model tried to call `list_my_shipments` although it was not offered to the guest; the check inside the tool refused it.
 
 Validation: ✅ tsc api, ✅ jest assistant spec 8/8, ✅ `nest build chaindepo-api`, ✅ round trip with `minimal` on both models from the server.
+
+## CI/CD with GitHub Actions (2026-11-30)
+
+Before, every deploy was manual: SSH to the VM, then `git pull` and `docker compose up -d --build api`. Now GitHub Actions does it after the checks pass.
+
+| File | Change |
+|---|---|
+| `.github/workflows/ci.yml` | Runs on pull requests, on pushes to `modification` and by hand. **Test job:** `npm ci`, tsc for api and batch, `jest --ci`, `nest build` for both apps. **Docker job:** builds both production images (matrix), so a broken Dockerfile fails in CI and not on the server. Lint is skipped (known broken). A newer run on the same ref cancels the older one |
+| `.github/workflows/deploy.yml` | Triggered by a successful CI run from a **push** to `modification` (pull request runs never deploy), or by hand. Steps: SSH with a deploy-only key and a pinned host key (`StrictHostKeyChecking=yes`); on the server `git fetch` and `git merge --ff-only <sha CI tested>`; `docker compose up -d --build api batch`; `docker image prune -f`; then up to 2 minutes of polling `{__typename}` on https://api.chaindepo.app/graphql. One deploy at a time (`concurrency`, no cancel); the key file is removed at the end. Never uses `down -v` |
+
+Required repository secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` (descriptions at the top of `deploy.yml`). The public half of the deploy key goes into `~/.ssh/authorized_keys` of the app user on the VM. The VM has no OS Login and port 22 is open, so key login works.
+
+Validation: ✅ YAML parses, ✅ all shell steps pass `bash -n`, ✅ CI steps run locally (tsc api + batch, jest 8/8, nest build api + batch), ✅ the health query returns `{"data":{"__typename":"Query"}}` on the live API. Docker image builds and the real SSH deploy are verified on the first GitHub run.
+
