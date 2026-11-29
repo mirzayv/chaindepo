@@ -41,19 +41,21 @@ const MAX_LIST_ITEMS = 10;
 const GEMINI_TIMEOUT_MS = 13000;
 const TOTAL_DEADLINE_MS = 45000;
 const DEFAULT_MODEL = 'gemini-3.5-flash';
-const DEFAULT_FALLBACK_MODELS = 'gemini-3.5-flash-lite,gemini-2.5-flash';
+// gemini-2.5-flash was dropped: it now answers 404 ("no longer available to new users")
+const DEFAULT_FALLBACK_MODELS = 'gemini-3.5-flash-lite';
 
 /**
  * thinking tokens count toward maxOutputTokens and can leave an empty reply:
- * 2.5 Flash can turn thinking off (Pro cannot); Gemini 3 uses thinkingLevel instead of thinkingBudget,
- * so keep it low and leave room for the answer
+ * 2.5 Flash can turn thinking off (Pro cannot); Gemini 3 uses thinkingLevel instead of thinkingBudget.
+ * Gemini 3 uses 'minimal': with 'low', gemini-3.5-flash took 23-40 s (past the 13 s timeout) on short questions,
+ * with 'minimal' a full tool round trip took about 5 s; the answers are short lookups, so little thinking is needed
  */
 const generationConfigFor = (model: string): T => {
 	const config: T = { maxOutputTokens: 600, temperature: 0.3 };
 	if (/^gemini-2\.5-flash/.test(model)) {
 		config.thinkingConfig = { thinkingBudget: 0 };
 	} else if (model.startsWith('gemini-3')) {
-		config.thinkingConfig = { thinkingLevel: 'low' };
+		config.thinkingConfig = { thinkingLevel: 'minimal' };
 		config.maxOutputTokens = 1024;
 	}
 	return config;

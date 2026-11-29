@@ -553,3 +553,15 @@ Before, the service found tracking codes in the message with a regex and pasted 
 - Quota, timeouts, empty/blocked answer handling and the reply texts are unchanged.
 
 Validation: ✅ tsc api + batch, ✅ `nest build chaindepo-api`, ✅ `jest` assistant spec (8/8). Not yet run against the real Gemini API (no `.env` access); check on the server after deploy: a tracking code question, "my shipments" as a logged-in shipper and as a guest, and a carriers question.
+
+## Assistant: faster Gemini answers, dead fallback removed (2026-11-29)
+
+After the function calling deploy, every question waited 13 s for `gemini-3.5-flash` to time out before a fallback answered. Measured from inside the api container (same question, with tools): `thinkingLevel: 'low'` took 23–40 s, `'minimal'` about 1 s per call and about 5 s for a full tool round trip. `gemini-2.5-flash` now answers 404 ("no longer available to new users").
+
+| File | Change |
+|---|---|
+| `components/assistant/assistant.service.ts` | Gemini 3 models use `thinkingLevel: 'minimal'`; default fallback list is only `gemini-3.5-flash-lite` |
+
+Live check of the function calling deploy (guest, before this fix): `find_carriers`, `get_shipment` (answered in Uzbek) and the guest refusal of `list_my_shipments` all worked. The fallback model tried to call `list_my_shipments` although it was not offered to the guest; the check inside the tool refused it.
+
+Validation: ✅ tsc api, ✅ jest assistant spec 8/8, ✅ `nest build chaindepo-api`, ✅ round trip with `minimal` on both models from the server.
