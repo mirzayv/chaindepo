@@ -537,3 +537,19 @@ A user reported "Load failed" on login and signup. `api.chaindepo.app` returned 
 - Rollout: template uploaded to the VM (backup `default.conf.template.bak-20261125`), rendered with `envsubst`, `nginx -t`, reload.
 - Verified: site 200, `/graphql` 200, WebSocket upgrade 101. The next `next` container rebuild was served without touching nginx.
 - Frontend follow-up (chaindepo-next 6c9d32f): browser network errors now show a readable message, and an unknown nickname offers "Create an account".
+
+## Assistant: Gemini function calling instead of regex context (2026-11-29)
+
+Before, the service found tracking codes in the message with a regex and pasted the shipment data into the prompt. Now the model gets read-only tools and decides itself which data it needs.
+
+| File | Change |
+|---|---|
+| `components/assistant/assistant.service.ts` | Three tools sent as Gemini `functionDeclarations`: `get_shipment(tracking_code)` (public tracking data, events, hash chain check), `list_my_shipments(status?)` (shipper: created shipments, carrier: assigned ones, max 10), `find_carriers(name?, sort_by?)` (nick, rank, likes). Loop: the model's `functionCall` parts run on our side and go back as `functionResponse`; at most 3 tool rounds, then `functionCallingConfig.mode = NONE` forces a text answer. The model turn is sent back unchanged (Gemini 3 thought signatures). Model fallback restarts the whole conversation on the next model; a 45 s deadline covers all rounds and fallbacks. The regex context builder was removed |
+| `components/assistant/assistant.resolver.ts` | Also passes `memberType` from the token |
+| `components/assistant/assistant.module.ts` | Imports `MemberModule` (for `getCarriers`) |
+| `components/assistant/assistant.service.spec.ts` | New: 8 tests with a fake Gemini (direct answer, tool round trip, invalid code, guest refusal, member id from token, regex escaping, round limit, model fallback) |
+
+- Security: the member id and role come only from the auth token; model arguments are validated (tracking code format, status enum, carrier name escaped for the `$regex` search, max 50 chars). `list_my_shipments` is not offered to guests or admins and is refused in the tool itself too. Tools return no member ids, phones, addresses or notes.
+- Quota, timeouts, empty/blocked answer handling and the reply texts are unchanged.
+
+Validation: ✅ tsc api + batch, ✅ `nest build chaindepo-api`, ✅ `jest` assistant spec (8/8). Not yet run against the real Gemini API (no `.env` access); check on the server after deploy: a tracking code question, "my shipments" as a logged-in shipper and as a guest, and a carriers question.
