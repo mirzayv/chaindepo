@@ -6,6 +6,7 @@ import { WithoutGuard } from '../auth/guards/without.guard';
 import { AuthMember } from '../auth/decorators/authMember.decorator';
 import { AssistantInput } from '../../libs/dto/assistant/assistant.input';
 import { AssistantAnswer } from '../../libs/dto/assistant/assistant';
+import { MemberType } from '../../libs/enums/member.enum';
 import { T } from '../../libs/types/common';
 
 @Resolver()
@@ -18,10 +19,11 @@ export class AssistantResolver {
 	public async askAssistant(
 		@Args('input') input: AssistantInput,
 		@AuthMember('_id') memberId: mongoose.ObjectId | null,
+		@AuthMember('memberType') memberType: MemberType | null,
 		@Context('req') req: any,
 	): Promise<AssistantAnswer> {
 		console.log('Mutation: askAssistant');
-		return await this.assistantService.askAssistant(memberId, getClientIp(req), input);
+		return await this.assistantService.askAssistant(memberId, memberType, getClientIp(req), input);
 	}
 }
 
